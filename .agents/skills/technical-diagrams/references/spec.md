@@ -9,8 +9,8 @@ what is easy to get wrong by hand:
 - group-relative coordinates
 - one size per shape class
 
-Complete examples: `assets/example-architecture.json` and `assets/example-flowchart.json`. Read the
-one closest to your diagram first.
+Complete examples: `assets/example-architecture.json`, `assets/example-flowchart.json` and
+`assets/example-trigger-matrix.json`. Read the one closest to your diagram first.
 
 ```json
 {
@@ -55,7 +55,11 @@ one closest to your diagram first.
 | `step` | flowchart action, a verb phrase of six words or fewer | box |
 | `decision` | flowchart question of three words or fewer, with labelled exits | rhombus |
 | `failure` | flowchart error ending | box |
+| `marker` | unlabeled dot: "this row uses this column", as in a trigger matrix. No `label`; it is always 16×16 | dot |
 | `note` | small muted text inside the diagram (rare; prefer the prose) | none |
+
+A `marker` has no text, so name it by position in its `id` (`m-main-build`). The lint ignores
+shapes of this kind when it compares box sizes.
 
 Use a role only when the diagram has something of that kind. A colour that means nothing is
 noise.

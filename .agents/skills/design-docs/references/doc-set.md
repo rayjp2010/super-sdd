@@ -103,7 +103,41 @@ Each mechanism is one of these. Mark the ones that are not implemented.
 - Target: under 2,500 words for one document (about 12 minutes of reading).
 - Above 4,000 words, split it. Split by subject, not by kind. For example, split a large API
   document into one document per resource group, and a large workflow into one per lifecycle.
+- Japanese text: the lint counts 1 word for each 2.5 CJK characters. The target is about 6,000
+  characters. Split above about 10,000 characters.
 - After a split, update `README.md` and every link to a moved section.
+
+### Split an oversized document
+
+Example: a job document of 82,000 characters. It has 5 H2 sections. One of them, `## 処理フロー`,
+is 91 KB with 30 H3 sections: 8 steps and about 20 cross-cutting concerns. A reader must open the
+whole file to find one step. Split it like this:
+
+1. Check that `<design root>/README.md` exists. If it does not, create it from
+   `templates/README.md`. Each new document needs a row in it.
+2. Make the fact list of the old document (SKILL.md section 4). Add a map of its structure: every
+   H2 and H3, every table and every diagram.
+3. Make one folder for the subject, for example `workflows/state-builder-job/`.
+   - `README.md`: the overview, one table of the steps (`No. | Step | Purpose | File`), and one
+     diagram of the whole flow. It has no step detail. Lint it with the kind of the old document.
+   - One file for each group of steps that change together.
+   - One file for each cross-cutting concern (for example retry, validation, logging).
+   - A decision table stays with its owner: the step file or the concern file that it decides.
+     Do not collect decision tables in one file.
+   - Each file has one kind and the template of that kind. Delete the optional sections it does
+     not need.
+4. Map every old section to a new file. Write the map as a table: old heading, new file, new
+   heading. No old section may be without a target.
+5. Check that no fact was lost.
+   - Check each fact of the list against the new files.
+   - Check that every table row, diagram, and backticked identifier of the old document exists in
+     some new file.
+   - Report each fact you removed on purpose (history, dead code).
+6. Update `README.md` and every link to a moved section. Search the design root, the code
+   comments, the tests and the change records for the old path and the old anchors.
+7. Lint every new file with its `--kind`. Each file is under 2,500 word-equivalents.
+
+Propose a split as its own change. Do not add it to a change that has another purpose.
 
 ## Code map
 
@@ -129,3 +163,12 @@ into the durable design tree when the change is archived.
   that stay true into the durable `## Decisions` section.
 - A delta adds, modifies or removes whole template sections. Do not add a new section type that
   the template does not have, unless the kind needs it for every future reader.
+- In a super-sdd change, the delta has this shape (`openspec/schemas/super-sdd/templates/design.md`):
+  - `## Durable Design: <target>` starts the part for one durable document.
+  - `### ADDED`, `### MODIFIED`, `### REMOVED` and `### REPLACED` group the entries.
+  - Each ADDED, MODIFIED or REMOVED entry starts with `#### Section: <exact heading text>`.
+  - An ADDED entry has `Placement: <## or ###> after "<heading>"`. A REMOVED entry has `Reason:`.
+  - Headings inside an entry start at `#####`.
+  - A REPLACED entry holds the whole new document in a ````markdown fence.
+- Lint a delta with `--delta`. Edit a durable document with `--baseline HEAD`
+  (see SKILL.md section 3).

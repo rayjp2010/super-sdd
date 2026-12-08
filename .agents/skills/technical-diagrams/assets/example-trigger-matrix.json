@@ -1,0 +1,31 @@
+{
+  "name": "example-trigger-matrix",
+  "nodes": [
+    {"id": "a-test", "role": "step", "label": "Run tests", "cx": 300, "cy": 50},
+    {"id": "a-build", "role": "step", "label": "Build image", "cx": 500, "cy": 50},
+    {"id": "a-push", "role": "step", "label": "Push image", "cx": 700, "cy": 50},
+    {"id": "a-deploy", "role": "step", "label": "Deploy to dev", "cx": 900, "cy": 50},
+    {"id": "t-pr", "role": "actor", "label": "Pull request", "cx": 90, "cy": 150},
+    {"id": "m-pr-test", "role": "marker", "cx": 300, "cy": 150},
+    {"id": "m-pr-build", "role": "marker", "cx": 500, "cy": 150},
+    {"id": "t-main", "role": "actor", "label": "Push to main", "cx": 90, "cy": 220},
+    {"id": "m-main-test", "role": "marker", "cx": 300, "cy": 220},
+    {"id": "m-main-build", "role": "marker", "cx": 500, "cy": 220},
+    {"id": "m-main-push", "role": "marker", "cx": 700, "cy": 220},
+    {"id": "m-main-deploy", "role": "marker", "cx": 900, "cy": 220},
+    {"id": "t-manual", "role": "actor", "label": "Manual deploy", "cx": 90, "cy": 290},
+    {"id": "m-manual-deploy", "role": "marker", "cx": 900, "cy": 290}
+  ],
+  "edges": [
+    {"from": "a-test", "to": "a-build"},
+    {"from": "a-build", "to": "a-push"},
+    {"from": "a-push", "to": "a-deploy"},
+    {"from": "t-pr", "to": "m-pr-test"},
+    {"from": "m-pr-test", "to": "m-pr-build"},
+    {"from": "t-main", "to": "m-main-test"},
+    {"from": "m-main-test", "to": "m-main-build"},
+    {"from": "m-main-build", "to": "m-main-push"},
+    {"from": "m-main-push", "to": "m-main-deploy"},
+    {"from": "t-manual", "to": "m-manual-deploy"}
+  ]
+}

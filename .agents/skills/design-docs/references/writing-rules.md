@@ -26,6 +26,7 @@ approved terms.
 - [G. Design-doc rules](#g-design-doc-rules)
 - [H. Word choices](#h-word-choices)
 - [I. Review checklist](#i-review-checklist)
+- [J. Japanese and other CJK text](#j-japanese-and-other-cjk-text)
 
 ## A. Words
 
@@ -66,7 +67,7 @@ to a reader and to a search.
 
 | STE | Rule | Lint |
 |---|---|---|
-| 6.3 | A descriptive sentence has at most 25 words. Aim for 15 to 20. | `sentence-length` |
+| 6.3 | A descriptive sentence has at most 25 words. Aim for 15 to 20. For CJK text, see [section J](#j-japanese-and-other-cjk-text). | `sentence-length` |
 | 6.1 | One subject per sentence. Give information step by step. | — |
 | 4.2 | Do not leave out words to make a sentence short. Keep articles ("the", "a") and "that". | — |
 | 4.3 | Put complex text in a vertical list. If a sentence has three "and"s or "or"s, make a list. | — |
@@ -169,3 +170,28 @@ Read the document once as a new team member who knows the technology but not thi
 6. Is every planned or open item marked?
 7. Does each fact appear in this document only, with links from the others?
 8. Is there any sentence that the reader must read twice? Rewrite it.
+
+## J. Japanese and other CJK text
+
+Rules A to I hold for Japanese text. CJK text has no spaces between words, so the lint counts it
+in a different way. Use this profile for a document whose body is Japanese.
+
+| Rule | Detail | Lint |
+|---|---|---|
+| H2 headings keep the English template names. | Write `## Overview`, `## Decisions`, `## Limits and open questions`, `## Related documents`, and the kind's required names. The body, the table cells and the lower headings can be Japanese. | `structure` |
+| One sentence per `。`. One fact per sentence. | Do not join facts with `、` chains, `。` inside parentheses or a dash. A line break inside a sentence is allowed. | `sentence-length`, `paragraph-length` |
+| A sentence has at most 60 characters. Above 80 characters is an error. | The lint counts characters without spaces. An inline code span counts as 4 characters. A numbered step has the same limit. | `sentence-length` (warning above 60, error above 80) |
+| A sentence that is mostly Latin text keeps the word limits of section C. | The lint uses the character limit when CJK characters outnumber Latin letters. | `sentence-length` |
+| A cell holds one fact, at most 25 word-equivalents. | About 60 CJK characters. | `cell-length` |
+| Count 1 word-equivalent for each Latin token and for each 2.5 CJK characters. | An identifier, a number with its unit and a quoted label count as one word each. | `cell-length`, `doc-length` |
+| A document has about 2,500 word-equivalents, about 6,000 CJK characters. Split it above 4,000, about 10,000 characters. | See [doc-set.md](doc-set.md#split-an-oversized-document). | `doc-length` |
+| Do not point to a place in the text: 上記, 下記, 前述, 後述, 同様, 同じ理由. | Name the thing again. The lint finds all of these words except 同様. | `vague-reference` |
+| Do not tell history: かつて, 以前, 従来 (also in 従来どおり). | State what is true now. 現在 and 旧 are not history words in a domain name or a column name, so the lint does not look for them. | `history` |
+| A list item can be `**Term** — description`. Do not put a dash in the middle of a sentence. | The lint skips the first dash after a leading bold, code or link label. | `dash-aside` |
+| Keep identifiers, columns and routes as they are in code, in backticks. Do not translate them. | The glossary gives the Japanese term and its meaning. | — |
+
+Rewrite example. The lint warns about the first text (one sentence of 75 characters). The second text has three sentences of at most 40 characters.
+
+> 状態ベクトルは対象日の KPI を cell ごとに集計して作るが、欠損の日は有効な日から除き、率と比率はどちらも有効な日だけで計算し、結果を `state.parquet` に書く。
+
+> 状態ベクトルは、対象日の KPI を cell ごとに集計して作る。欠損の日は、有効な日から除く。率と比率は、有効な日だけで計算して `state.parquet` に書く。

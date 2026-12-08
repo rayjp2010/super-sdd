@@ -2,8 +2,8 @@
 
 ## CONTEXT
 
-<Chosen approach, alternatives considered, and rationale. Link related design documents as needed.
-This section stays change-local.>
+<Chosen approach, alternatives considered, and rationale, in about one screen. Link related design
+documents as needed. This section stays change-local.>
 
 <!-- If this document owns no durable target, replace the remaining sections with:
 No durable design impact.
@@ -13,12 +13,28 @@ Otherwise repeat the routing section for each owned target and retain only neede
 
 ### ADDED
 
-<New durable content.>
+#### Section: <new heading text>
+
+Placement: <## or ###> after "<exact existing heading>"
+
+<New durable content. Headings inside it start at #####.>
 
 ### MODIFIED
 
-<Exact existing heading or structured key, followed by the updated durable content.>
+#### Section: <exact existing heading text>
+
+<The section's complete new content, replacing everything under that heading. Not edit instructions.>
 
 ### REMOVED
 
-<Exact existing heading or structured key, and reason for removal.>
+#### Section: <exact existing heading text>
+
+Reason: <why removed>
+
+### REPLACED
+
+<!-- Only for a rewrite of the whole target, and then the only subsection. -->
+
+````markdown
+<The complete new document.>
+````

@@ -3,4 +3,4 @@
 # revision is checked against; test/version_check.sh enforces that.
 [tools]
 node = "24.20.0"
-"npm:@fission-ai/openspec" = "1.14.3"
+"npm:@fission-ai/openspec" = "2.3.0"

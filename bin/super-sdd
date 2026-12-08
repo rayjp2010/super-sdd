@@ -84,30 +84,45 @@ link_into() {
   printf 'linked %s -> %s\n' "$dest" "$target"
 }
 
-# True when config.yaml carries no settings beyond its schema line, which is what
-# 'openspec init' leaves behind: one schema key and a block of example comments.
+# The operations.archive.guidance entry revisions up to 15 used to wire design sync. The
+# lifecycle action replaced it; left in place, it would make archive sync designs twice.
+LEGACY_ENTRIES='For a super-sdd change, run the openspec-sync-designs skill before syncing specs or moving the change. If it reports a failure, stop the archive.'
+
+# True when config.yaml carries no settings of its own: what 'openspec init' leaves (one
+# schema key and example comments), or a config.yaml an earlier super-sdd wrote.
 config_is_untouched() {
-  ! grep -vE '^[[:space:]]*(#|$)' openspec/config.yaml | grep -qvE '^schema:'
+  LEGACY="$LEGACY_ENTRIES" awk '
+    BEGIN { n = split(ENVIRON["LEGACY"], E, "\n"); for (i = 1; i <= n; i++) OLD[E[i]] = 1 }
+    /^[[:space:]]*(#|$)/ { next }
+    { t = $0; sub(/^ +/, "", t); sub(/ +$/, "", t) }
+    t ~ /^schema:/ || t == "operations:" || t == "archive:" || t == "guidance:" { next }
+    { sub(/^- /, "", t); u = t; gsub(/^["\047]|["\047]$/, "", u) }
+    t in OLD || u in OLD { next }
+    { exit 1 }
+  ' openspec/config.yaml
 }
 
-# Print $1 with the super-sdd settings merged in: "schema: super-sdd", and each
-# operations.archive.guidance entry from $CONFIG_SRC that the list lacks. Every other line
-# is kept as it is, comments included. This edits text rather than parsing YAML, so it
-# knows block-style mappings and lists only. On anything else (flow style such as
-# "operations: {}", several documents, CRLF line endings) it prints nothing and exits 2.
+# Print $1 with the super-sdd settings merged in: "schema: super-sdd", the lifecycle block
+# from $CONFIG_SRC appended when the file has none, and the legacy guidance entry removed
+# along with any parent it leaves empty. Every other line is kept as it is, comments
+# included. This edits text rather than parsing YAML, so it knows block-style mappings and
+# lists only. On anything else (flow style such as "lifecycle: {}", several documents, CRLF
+# line endings) it prints nothing and exits 2. A lifecycle block that lacks the super-sdd
+# actions or triggers exits 3: merging into it is left to the user.
 merge_config() {
-  ENTRIES="$(sed -n 's/^[[:space:]]*- //p' "$CONFIG_SRC")" awk '
+  LIFECYCLE="$(sed -n '/^lifecycle:/,$p' "$CONFIG_SRC")" LEGACY="$LEGACY_ENTRIES" awk '
     function indent(s) { match(s, /^ */); return RLENGTH }
     function content(s) { return s !~ /^ *(#|$)/ }
     function trim(s) { sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
-    function pad(k,   s) { s = ""; while (k-- > 0) s = s " "; return s }
+    function unquote(s) { gsub(/^["\047]|["\047]$/, "", s); return s }
     # The unquoted key that line i starts, or "" when it is not a mapping key.
     # A key whose value sits on the same line is flow style or a scalar: give up.
     function key(i,   k, rest) {
       if (!match(L[i], /^ *["\047]?[A-Za-z0-9_.-]+["\047]? *:( |$)/)) return ""
       k = trim(substr(L[i], 1, RLENGTH)); rest = substr(L[i], RLENGTH + 1)
       sub(/ *:$/, "", k); gsub(/["\047]/, "", k)
-      if ((k == "operations" || k == "archive" || k == "guidance") && rest !~ /^ *(#.*)?$/) exit 2
+      if ((k == "operations" || k == "archive" || k == "guidance" || k == "lifecycle") \
+          && rest !~ /^ *(#.*)?$/) exit 2
       return k
     }
     # The last line of the block that line i opens: its children are indented deeper.
@@ -131,18 +146,21 @@ merge_config() {
       }
       return 0
     }
-    function child_indent(i, e,   j) {
-      for (j = i + 1; j <= e; j++) if (content(L[j])) return indent(L[j])
-      return indent(L[i]) + 2
+    # True when the block from line i to e keeps a content line that is not deleted.
+    function keeps(i, e,   j) {
+      for (j = i + 1; j <= e; j++) if (content(L[j]) && !(j in DEL)) return 1
+      return 0
     }
-    function items(ind,   s, m) {
-      s = ""
-      for (m = 1; m <= nmiss; m++) s = s "\n" pad(ind) "- " MISS[m]
-      return substr(s, 2)
+    # Delete lines i..e, and a blank line before them when a blank line or the end of
+    # the file follows, so the deletion leaves no double gap.
+    function drop(i, e,   j) {
+      for (j = i; j <= e; j++) DEL[j] = 1
+      if (i > 1 && L[i - 1] ~ /^ *$/ && (e == n || L[e + 1] ~ /^ *$/)) DEL[i - 1] = 1
     }
     { L[++n] = $0 }
     END {
-      nent = split(ENVIRON["ENTRIES"], E, "\n")
+      nold = split(ENVIRON["LEGACY"], E, "\n")
+      for (m = 1; m <= nold; m++) OLD[E[m]] = 1
       for (i = 1; i <= n; i++) {
         if (L[i] ~ /\r$/ || L[i] ~ /^(---|\.\.\.)( |$)/) exit 2
         if (!content(L[i]) || indent(L[i]) > 0) continue
@@ -150,46 +168,57 @@ merge_config() {
         if (k == "") exit 2
         if (k == "schema" && !schema) schema = i
         if (k == "operations") { if (ops) exit 2; ops = i }
+        if (k == "lifecycle") { if (life) exit 2; life = i }
       }
 
-      # Find the guidance list, or the deepest parent that exists, and what to add.
+      # Remove the legacy entry from operations.archive.guidance, then each parent left empty.
       if (ops) { oe = block_end(ops); arch = child(ops, oe, "archive") }
       if (arch) { ae = block_end(arch); guid = child(arch, ae, "guidance") }
       if (guid) {
         # A block list may sit at the same indent as its key, so "- " lines there
         # still belong to it.
-        ge = guid; gi = -1
+        ge = guid
         for (j = guid + 1; j <= n; j++) {
           if (!content(L[j])) continue
           if (indent(L[j]) < indent(L[guid])) break
           if (indent(L[j]) == indent(L[guid]) && L[j] !~ /^ *- /) break
-          if (gi < 0) { if (L[j] !~ /^ *- /) exit 2; gi = indent(L[j]) }
-          if (indent(L[j]) == gi) HAVE[trim(substr(L[j], gi + 3))] = 1
+          item = trim(L[j]); sub(/^- /, "", item)
+          if (item in OLD || unquote(item) in OLD) DEL[j] = 1
           ge = j
         }
-        if (gi < 0) gi = indent(L[guid]) + 2
+        if (!keeps(guid, ge)) drop(guid, ge)
+        if (!keeps(arch, ae)) drop(arch, ae)
+        if (!keeps(ops, oe)) drop(ops, oe)
       }
-      for (m = 1; m <= nent; m++) if (E[m] != "" && !(E[m] in HAVE)) MISS[++nmiss] = E[m]
 
-      if (nmiss) {
-        if (guid) {
-          AFTER[ge] = items(gi)
-        } else if (arch) {
-          ci = child_indent(arch, ae); step = ci - indent(L[arch])
-          AFTER[ae] = pad(ci) "guidance:\n" items(ci + step)
-        } else if (ops) {
-          ci = child_indent(ops, oe)
-          AFTER[oe] = pad(ci) "archive:\n" pad(2 * ci) "guidance:\n" items(3 * ci)
-        } else {
-          AFTER[n] = (n && content(L[n]) ? "\n" : "") "operations:\n  archive:\n    guidance:\n" items(6)
+      # The lifecycle block: append it whole, or check an existing one already has it.
+      nl = split(ENVIRON["LIFECYCLE"], B, "\n")
+      if (life) {
+        le = block_end(life)
+        for (m = 1; m <= nl; m++) {
+          t = trim(B[m])
+          if (B[m] ~ /^    [A-Za-z0-9-]+:$/ || t ~ /^(- )?action: /) {
+            found = 0
+            for (j = life + 1; j <= le; j++) {
+              u = trim(L[j]); sub(/^- /, "", u); v = t; sub(/^- /, "", v)
+              if (u == v) { found = 1; break }
+            }
+            if (!found) exit 3
+          }
         }
       }
 
-      if (!schema) print "schema: super-sdd"
+      if (!schema) O[++no] = "schema: super-sdd"
       for (i = 1; i <= n; i++) {
-        print (i == schema ? "schema: super-sdd" : L[i])
-        if (i in AFTER) print AFTER[i]
+        if (i in DEL) continue
+        O[++no] = (i == schema ? "schema: super-sdd" : L[i])
       }
+      if (!life) {
+        while (no > 0 && O[no] ~ /^ *$/) no--
+        if (no > 0) O[++no] = ""
+        for (m = 1; m <= nl; m++) O[++no] = B[m]
+      }
+      for (i = 1; i <= no; i++) print O[i]
     }
   ' "$1"
 }
@@ -226,15 +255,21 @@ install_cmd() {
 
   # A config.yaml with real project settings is never replaced. --force merges the
   # super-sdd settings into it instead, keeping everything else.
-  local cfg=openspec/config.yaml merged
+  local cfg=openspec/config.yaml merged status
   if [ ! -f "$cfg" ] || config_is_untouched; then
     cp "$CONFIG_SRC" "$cfg"
     printf 'wrote %s\n' "$cfg"
   else
     merged="$(mktemp)"
-    if ! merge_config "$cfg" > "$merged"; then
-      printf 'kept %s; its layout is too unusual to edit safely. Set "schema: super-sdd"\n' "$cfg"
-      printf 'and merge the operations.archive.guidance entry from %s by hand\n' "$CONFIG_SRC"
+    status=0
+    merge_config "$cfg" > "$merged" || status=$?
+    if [ "$status" -eq 3 ]; then
+      printf 'kept %s; its lifecycle block lacks the super-sdd actions or triggers. Merge the\n' "$cfg"
+      printf 'lifecycle entries from %s into it by hand\n' "$CONFIG_SRC"
+    elif [ "$status" -ne 0 ]; then
+      printf 'kept %s; its layout is too unusual to edit safely. Set "schema: super-sdd",\n' "$cfg"
+      printf 'merge the lifecycle block from %s, and delete any super-sdd\n' "$CONFIG_SRC"
+      printf 'operations.archive.guidance entry by hand\n'
     elif cmp -s "$merged" "$cfg"; then
       printf 'kept %s; it already has the super-sdd settings\n' "$cfg"
     elif [ "$FORCE" = yes ]; then
@@ -243,7 +278,7 @@ install_cmd() {
       printf 'merged the super-sdd settings into %s\n' "$cfg"
     else
       printf 'kept %s; re-run with --force to set "schema: super-sdd" and add the\n' "$cfg"
-      printf 'operations.archive.guidance entry, keeping your other settings\n'
+      printf 'lifecycle actions, keeping your other settings\n'
     fi
     rm -f "$merged"
   fi

@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // Lints a Markdown design document against the ASD-STE100-based writing rules and the
 // design-doc structure rules of the design-docs skill. Heuristic: it finds candidates,
-// a person (or agent) decides. No dependencies; Node 18+.
+// a person (or agent) decides. No dependencies; Node 20+.
 //
 //   node ste-lint.mjs <file.md> [more.md ...] [--kind <kind>] [--json] [--quiet]
+//                     [--delta] [--baseline <git-ref>]
 //
+// --delta     lint only the durable content of a super-sdd change design document.
+// --baseline  report only findings that are new compared with the file at <git-ref>.
 // Exit 0: no errors. Exit 1: errors found. Exit 2: bad usage or unreadable file.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const KINDS = {
   // H2 headings (regex, case-insensitive) each kind must have, in addition to the common ones,
@@ -36,24 +40,32 @@ const COMMON_REQUIRED = ['decisions', 'limits and open questions'];
 const COMMON_LAST = /^related documents$/i;
 const CODE_MAP = /^code map$/i;
 
-const LIMITS = { descriptive: 25, procedural: 20, cell: 25, paragraph: 6, docWarn: 4000, docInfo: 2500 };
+// cjkWarn and cjkError are character limits for a sentence that is mostly Japanese or Chinese text.
+const LIMITS = { descriptive: 25, procedural: 20, cell: 25, paragraph: 6, docWarn: 4000, docInfo: 2500, cjkWarn: 60, cjkError: 80 };
+
+// CJK text has no spaces between words. Count about 2.5 characters as one word.
+const CJK_CHARS_PER_WORD = 2.5;
+const CJK_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]/gu;
+const CJK_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\u3000-\u303F\uFF00-\uFFEF]/u;
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\u3000-\u303F\uFF00-\uFFEF]+/gu;
+const cjkCount = s => (s.match(CJK_LETTER) || []).length;
 
 const NEG = /\b(not|never|no|nothing|neither|nor|none|cannot|can't|don't|doesn't|isn't|aren't|won't|without|nobody|unless)\b/gi;
 
 // phrase lists: [regex, rule, message]
 const PHRASES = [
   // vague references: the reader has to search for the antecedent
-  [/\b(the same way|in the same way|for the same reason|for the reason (?:the|that|it)|same kind of reason|as above|as below|above-mentioned|aforementioned|the former|the latter|that mechanism|this mechanism|the one above)\b/i,
+  [/\b(the same way|in the same way|for the same reason|for the reason (?:the|that|it)|same kind of reason|as above|as below|above-mentioned|aforementioned|the former|the latter|that mechanism|this mechanism|the one above)\b|上記|下記|前述|後述|同じ理由/i,
     'vague-reference', 'name the thing again instead of pointing at it'],
   [/\bfor [`\w-]+'s reason\b/i, 'vague-reference', 'state the reason, do not point to another one'],
   // history: design docs describe the current system; history lives in git, changes and decisions
-  [/\b(previously|used to|no longer|was added|were added|was removed|were removed|was introduced|originally|at first|since then|until now|so far|nowadays|these days|before (?:it|this|that) existed|predates?|legacy|the old (?:system|code|design)|the replaced system|historically|once also|is gone|are gone|has been (?:added|removed|replaced|renamed))\b/i,
+  [/\b(previously|used to|no longer|was added|were added|was removed|were removed|was introduced|originally|at first|since then|until now|so far|nowadays|these days|before (?:it|this|that) existed|predates?|legacy|the old (?:system|code|design)|the replaced system|historically|once also|is gone|are gone|has been (?:added|removed|replaced|renamed))\b|かつて|以前|従来/i,
     'history', 'describe the current system; move history to a decision record or the change'],
   [/\b(today|currently|for now|at the moment|at present)\b/i, 'history',
     'state the fact without a time word; mark planned items as Planned'],
   [/\b(issue|PR|pull request|ticket) #\d+/i, 'history', 'link the decision record, not the issue thread'],
   // rhetoric: persuasive or literary style
-  [/\b(we|we're|we've|our|us|let's)\b/i, 'rhetoric', 'name the actor (the api, the worker, the member), not "we"'],
+  [/\b(we|we're|we've|our|let's)\b/i, 'rhetoric', 'name the actor (the api, the worker, the member), not "we"'],
   [/\b(load[- ]bearing|honest(?:ly)?|the whole of|teeth|wedged|worth (?:the|a|naming|stating|noting)|plainly|of course|obviously|clearly|simply|merely|really|very|quite|actually|basically|essentially|in fact|note that|it should be noted|needless to say|it is important to|it is worth)\b/i,
     'rhetoric', 'remove the comment word or metaphor; state the fact'],
   [/\b(in order to|utili[sz]e|leverage|facilitate|prior to|subsequent to|in the event that|with regard to|a number of|is able to|are able to|make use of)\b/i,
@@ -72,10 +84,12 @@ const ING_OK = new Set(('pending outstanding missing existing remaining followin
   'staging opening closing sending signing filing saving loading working running').split(' '));
 
 function parseArgs(argv) {
-  const out = { files: [], kind: null, json: false, quiet: false };
+  const out = { files: [], kind: null, json: false, quiet: false, delta: false, baseline: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--kind') out.kind = argv[++i];
+    else if (a === '--delta') out.delta = true;
+    else if (a === '--baseline') out.baseline = argv[++i];
     else if (a === '--json') out.json = true;
     else if (a === '--quiet') out.quiet = true;
     else if (a === '-h' || a === '--help') { out.help = true; }
@@ -95,20 +109,34 @@ function normalize(s) {
     .replace(/\b(e\.g|i\.e|vs|cf|approx|etc)\./gi, '$1')
     .replace(/(\d)\.(\d)/g, '$1$2');
 }
+// A word count that also works for CJK text: Latin tokens, plus one word for each 2.5 CJK characters.
+// A parenthetical or quoted label counts as one word when it holds no CJK text.
 function countWords(s) {
-  const t = normalize(s).replace(/\([^()]*\)/g, 'PAREN').replace(/"[^"]*"/g, 'QUOTE');
-  return t.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+  const t = normalize(s)
+    .replace(/\([^()]*\)/g, m => CJK_ANY.test(m) ? m : 'PAREN')
+    .replace(/"[^"]*"/g, m => CJK_ANY.test(m) ? m : 'QUOTE');
+  const latin = t.replace(CJK_RUN, ' ').split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+  return latin + Math.ceil(cjkCount(t) / CJK_CHARS_PER_WORD);
 }
+// True when CJK characters outnumber Latin letters (not counting code, parentheticals and quotes).
+function isMostlyCjk(s) {
+  const t = normalize(s).replace(/CODE|PAREN|QUOTE/g, '');
+  const cjk = cjkCount(t);
+  return cjk > 0 && cjk >= (t.match(/[A-Za-z]/g) || []).length;
+}
+const charCount = s => normalize(s).replace(/\s+/g, '').length;
+// Split after . ! ? when a new sentence starts, and after 。 ！ ？ always (not before a closing bracket).
+const SENTENCE_SPLIT = /(?<=[。！？])(?![」』）)\]])\s*|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/u;
+const RAW_SENTENCE_SPLIT = /(?<=[。！？])(?![」』）)\]])\s*|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(`\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/u;
 function sentences(text) {
-  const t = normalize(text);
-  return t.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/u)
+  return normalize(text).split(SENTENCE_SPLIT)
     .map(s => s.trim()).filter(s => s && /[\p{L}]/u.test(s));
 }
 function rawSentences(text) {
   // same split on un-normalized text, to report excerpts
   return text.replace(/\b(e\.g|i\.e|vs|cf|approx)\./gi, '$1\u2024')
-    .split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"'(`\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}])/u)
-    .map(s => s.replace(/\u2024/g, '.').trim()).filter(Boolean);
+    .split(RAW_SENTENCE_SPLIT)
+    .map(s => s.replace(/\u2024/g, '.').trim()).filter(s => s && /[\p{L}]/u.test(s));
 }
 const excerpt = s => { const x = s.replace(/\s+/g, ' ').trim(); return x.length > 90 ? x.slice(0, 87) + '...' : x; };
 
@@ -117,11 +145,30 @@ function splitCells(line) {
   return masked.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replace(/\u2502/g, '|').trim());
 }
 
-function lint(file, kind) {
-  const src = fs.readFileSync(file, 'utf8');
+// A dash aside is a dash that adds a second idea to a sentence. The first dash of a unit is not an
+// aside when it follows a leading bold, code or link label ("**Term** — description"), or when no
+// sentence has ended before it ("term — description").
+function hasDashAside(text) {
+  const masked = text.replace(/`[^`]*`/g, m => '\u0001'.repeat(m.length));
+  const dashes = [...masked.matchAll(/—|\s–\s/g)];
+  if (!dashes.length) return false;
+  const before = masked.slice(0, dashes[0].index);
+  const label = /^\s*(\*\*.+?\*\*|__.+?__|\u0001+|\[[^\]]*\]\([^)]*\))\s*([（(][^）)]*[）)])?\s*$/.test(before);
+  const noSentenceEnd = !/[。！？]|[.!?](\s|$)/.test(before.replace(/\*\*/g, ''));
+  return (label || noSentenceEnd ? dashes.slice(1) : dashes).length > 0;
+}
+
+// opts.structure: run the structure, diagram and doc-length rules (false for the entries of a delta).
+// opts.entryAt: Map of line number to the section name that starts there (delta entries only).
+function lintText(file, src, kind, opts = {}) {
+  const structure = opts.structure !== false;
   const lines = src.split('\n');
   const findings = [];
-  const add = (line, severity, rule, message, text) => findings.push({ file, line, severity, rule, message, excerpt: text ? excerpt(text) : undefined });
+  const disabled = new Map(); // line -> Set of rules switched off by ste-lint-disable-next-line
+  const add = (line, severity, rule, message, text) => {
+    if (disabled.get(line)?.has(rule)) return;
+    findings.push({ file, line, severity, rule, message, excerpt: text ? excerpt(text) : undefined });
+  };
 
   const units = []; // {line, text, type: 'para'|'item'|'step'|'cell', section}
   const h2 = []; // {line, title}
@@ -136,6 +183,7 @@ function lint(file, kind) {
 
   for (let i = 0; i < lines.length; i++) {
     const ln = i + 1, l = lines[i];
+    if (opts.entryAt?.has(ln)) section = opts.entryAt.get(ln);
     if (inComment) { if (l.includes('-->')) inComment = false; continue; }
     const fence = l.match(/^\s*(```|~~~)\s*(\S*)/);
     if (fence) {
@@ -154,12 +202,18 @@ function lint(file, kind) {
       continue;
     }
     for (const m of l.matchAll(/\]\(([^)\s]+)\)/g)) links.push(m[1]);
+    const off = l.match(/^\s*<!--\s*ste-lint-disable-next-line\s+([\w-]+(?:[\s,]+[\w-]+)*)\s*-->\s*$/);
+    if (off) { // not a template comment: it switches rules off for the next line
+      flush();
+      disabled.set(ln + 1, new Set(off[1].split(/[\s,]+/)));
+      continue;
+    }
     if (/<!--/.test(l)) {
       add(ln, 'error', 'placeholder', 'template comment left in the document', l);
       if (!l.includes('-->')) inComment = true;
       flush(); continue;
     }
-    if (/<[A-Za-z][^>]*\s[^>]*>|<(?:Title|Name|Term|Value|TODO|TBD)[^>]*>|\bTODO\b|\bTBD\b/.test(l.replace(/`[^`]*`/g, '')) && !/<(a|img|br|sup|sub|details|summary|kbd)\b/i.test(l))
+    if (/<[A-Za-z][^>]*\s[^>]*>|<(?:Title|Name|Term|Value|TODO|TBD)[^>]*>|\bTODO\b|\bTBD\b(?!-\d)/.test(l.replace(/`[^`]*`/g, '')) && !/<(a|img|br|sup|sub|details|summary|kbd)\b/i.test(l))
       add(ln, 'error', 'placeholder', 'template placeholder left in the document', l);
     const img = l.match(/!\[[^\]]*\]\(([^)]+\.drawio\.svg)\)/);
     if (img) imageDiagrams.push({ line: ln, section, h3: curH3 });
@@ -191,7 +245,7 @@ function lint(file, kind) {
       continue;
     }
     const text = l.replace(/^\s*>\s?/, '').trim();
-    if (cur) cur.text += ' ' + text;
+    if (cur) cur.text += (CJK_ANY.test([...cur.text].at(-1) || '') && CJK_ANY.test(text[0] || '') ? '' : ' ') + text;
     else cur = { line: ln, text, type: 'para', section, h3: curH3 };
   }
   flush();
@@ -216,18 +270,25 @@ function lint(file, kind) {
       const raw = raws[idx] ?? s;
       const w = countWords(s);
       const max = u.type === 'step' ? LIMITS.procedural : LIMITS.descriptive;
-      if (u.type !== 'cell' && w > max)
-        add(u.line, 'error', 'sentence-length', `sentence has ${w} words (max ${max}${u.type === 'step' ? ', procedural step' : ''})`, raw);
+      if (u.type !== 'cell') {
+        if (isMostlyCjk(s)) { // a CJK sentence has no word spaces: limit its characters
+          const n = charCount(s);
+          if (n > LIMITS.cjkError) add(u.line, 'error', 'sentence-length', `sentence has ${n} characters (max ${LIMITS.cjkError}); one fact per 。`, raw);
+          else if (n > LIMITS.cjkWarn) add(u.line, 'warning', 'sentence-length', `sentence has ${n} characters (aim for at most ${LIMITS.cjkWarn}); split it at a 。`, raw);
+        } else if (w > max)
+          add(u.line, 'error', 'sentence-length', `sentence has ${w} words (max ${max}${u.type === 'step' ? ', procedural step' : ''})`, raw);
+      }
       const negs = (s.match(NEG) || []).length;
       if (negs >= 2) add(u.line, 'warning', 'negation', `${negs} negations in one sentence; state the positive rule`, raw);
       if (/;/.test(s)) add(u.line, 'warning', 'semicolon', 'no semicolons (STE 8.1); make two sentences or a list', raw);
-      if (/\s[—–]\s|—/.test(s)) add(u.line, 'warning', 'dash-aside', 'dash aside makes a sentence carry two ideas; make two sentences', raw);
       if (/\b(has|have|had)\s+(been\s+)?\w+(ed|en)\b/i.test(s)) add(u.line, 'warning', 'perfect-tense', 'use simple present or simple past (STE 3.2)', raw);
       const prog = s.match(/\b(is|are|was|were|be|been)\s+(\w+ing)\b/i);
       if (prog && !ING_OK.has(prog[2].toLowerCase())) add(u.line, 'warning', 'progressive', `"${prog[0]}": use a simple tense (STE 3.5)`, raw);
       const pass = s.match(/\b(is|are|was|were|be|been|being)\s+(\w+ed|written|known|held|sent|built|taken|given|kept|made|read|run|set|shown|done|seen|found|left|told|chosen|driven|thrown|drawn)\b(?!\s+by\b)/i);
       if (pass) add(u.line, 'info', 'passive', `"${pass[0]}" without an actor; name who does it if it is known (STE 3.6)`, raw);
     });
+
+    if (hasDashAside(u.text)) add(u.line, 'warning', 'dash-aside', 'dash aside makes a sentence carry two ideas; make two sentences', u.text);
 
     const plain = u.text.replace(/`[^`]*`/g, 'CODE');
     for (const [re, rule, message] of PHRASES) {
@@ -245,16 +306,18 @@ function lint(file, kind) {
   }
 
   // ---- structure
+  // A trailing "## Code map" follows "## Related documents" (references/doc-set.md): ignore it here.
+  if (h2.length && CODE_MAP.test(h2.at(-1).title.replace(/[`*]/g, '').trim())) h2.pop();
   const titles = h2.map(x => x.title.replace(/[`*]/g, '').trim());
   const spec = kind ? KINDS[kind] : null;
-  if (!lines.some(l => /^#\s+\S/.test(l))) add(1, 'error', 'structure', 'document has no "# Title"');
-  if (!spec || !spec.noCommon) {
+  if (structure && !lines.some(l => /^#\s+\S/.test(l))) add(1, 'error', 'structure', 'document has no "# Title"');
+  if (structure && (!spec || !spec.noCommon)) {
     if (titles.length && !COMMON_FIRST.test(titles[0])) add(h2[0].line, 'warning', 'structure', `first section is "${titles[0]}"; start with "## Overview"`);
     if (titles.length && !COMMON_LAST.test(titles.at(-1))) add(h2.at(-1).line, 'warning', 'structure', `last section is "${titles.at(-1)}"; end with "## Related documents"`);
     if (kind) for (const req of COMMON_REQUIRED)
       if (!titles.some(t => new RegExp(`^(${req})`, 'i').test(t))) add(1, 'error', 'structure', `missing "## ${req[0].toUpperCase() + req.slice(1)}" (write "None." if empty)`);
   }
-  if (spec) {
+  if (structure && spec) {
     for (const req of spec.sections)
       if (!titles.some(t => new RegExp(`^(${req})`, 'i').test(t))) add(1, 'error', 'structure', `kind "${kind}" needs a "## ${req.split('|')[0]}" section`);
     if (spec.diagram && mermaidCount + imageDiagrams.length === 0) add(1, 'error', 'diagram', `kind "${kind}" needs at least one diagram`);
@@ -294,10 +357,109 @@ function lint(file, kind) {
       if (r.cells[0] !== String(i + 1)) add(r.line, 'warning', 'table-number', `row number is "${r.cells[0]}", expected ${i + 1}`);
     });
   }
-  if (totalWords > LIMITS.docWarn) add(1, 'warning', 'doc-length', `${totalWords} words (about ${Math.round(totalWords / 200)} min); split the document by topic (target <= ${LIMITS.docInfo})`);
-  else if (totalWords > LIMITS.docInfo) add(1, 'info', 'doc-length', `${totalWords} words; consider a split (target <= ${LIMITS.docInfo})`);
+  if (structure && totalWords > LIMITS.docWarn) add(1, 'warning', 'doc-length', `${totalWords} words (about ${Math.round(totalWords / 200)} min); split the document by topic (target <= ${LIMITS.docInfo})`);
+  else if (structure && totalWords > LIMITS.docInfo) add(1, 'info', 'doc-length', `${totalWords} words; consider a split (target <= ${LIMITS.docInfo})`);
 
   return { file, words: totalWords, findings };
+}
+
+// ---- --delta: lint the durable content of a super-sdd change design document.
+// Durable content is the text under each "## Durable Design: <target>" heading. Routing lines
+// ("### ADDED|MODIFIED|REMOVED|REPLACED", "#### Section: ...", "Placement: ...", and "Reason: ..." under
+// REMOVED) and the CONTEXT section are not linted. A REPLACED entry holds a whole document in a
+// ````markdown fence: that document is linted with the full rules. Line numbers stay the same.
+function splitDelta(src) {
+  const lines = src.split('\n');
+  const entries = lines.map(() => ''); // lines for the entry pass; blank = not linted
+  const entryAt = new Map(); // line number -> section name, so a "Code map" entry keeps its exemption
+  const replaced = []; // one array of lines per REPLACED document
+  let inDurable = false, mode = null, fence = null, skipRest = false, doc = null;
+  const fenceLine = l => l.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], ln = i + 1;
+    const f = fenceLine(l);
+    if (doc) {
+      if (f && f[1][0] === doc.ch && f[1].length >= doc.len && !f[2].trim()) doc = null;
+      else doc.lines[i] = l;
+      continue;
+    }
+    if (fence) {
+      if (f && f[1][0] === fence.ch && f[1].length >= fence.len && !f[2].trim()) fence = null;
+      if (inDurable) entries[i] = l;
+      continue;
+    }
+    if (f) {
+      if (inDurable && mode === 'REPLACED' && f[1].length >= 4 && /^markdown\s*$/.test(f[2])) {
+        doc = { ch: f[1][0], len: f[1].length, lines: lines.map(() => '') };
+        replaced.push(doc.lines);
+      } else {
+        fence = { ch: f[1][0], len: f[1].length };
+        if (inDurable) entries[i] = l;
+      }
+      continue;
+    }
+    // An older delta can hold a content heading of level 2 inside an entry, so only these two end a section.
+    if (/^##\s+Durable Design:/.test(l)) { inDurable = true; mode = null; skipRest = false; continue; }
+    if (/^##\s+CONTEXT\b/.test(l)) { inDurable = false; mode = null; skipRest = false; continue; }
+    if (!inDurable) continue;
+    if (skipRest) { if (l.trim()) continue; skipRest = false; }
+    const route = l.match(/^###\s+(ADDED|MODIFIED|REMOVED|REPLACED)\b/);
+    if (route) { mode = route[1]; entryAt.set(ln, 'Entry'); continue; }
+    const head = l.match(/^####\s+(.*)$/);
+    if (head) {
+      const title = head[1].replace(/^Section:\s*/, '');
+      entryAt.set(ln, /^[`\s#]*code map\b/i.test(title) ? 'Code map' : 'Entry');
+      if (/^Section:/.test(head[1])) continue;
+    }
+    if (/^Placement:/.test(l) || (mode === 'REMOVED' && /^Reason:/.test(l))) { skipRest = true; continue; }
+    entries[i] = l;
+  }
+  return { entries: entries.join('\n'), entryAt, replaced: replaced.map(r => r.join('\n')) };
+}
+
+function lintDelta(file, src, kind) {
+  const { entries, entryAt, replaced } = splitDelta(src);
+  const parts = [lintText(file, entries, kind, { structure: false, entryAt }), ...replaced.map(r => lintText(file, r, kind))];
+  return {
+    file,
+    words: parts.reduce((a, p) => a + p.words, 0),
+    findings: parts.flatMap(p => p.findings).sort((a, b) => a.line - b.line),
+  };
+}
+
+function lint(file, kind, delta = false, src = fs.readFileSync(file, 'utf8')) {
+  return delta ? lintDelta(file, src, kind) : lintText(file, src, kind);
+}
+
+// ---- --baseline: report only the findings that are new compared with a git ref.
+class UsageError extends Error {}
+const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+
+// The content of the file at the ref, or null when the file does not exist there.
+function gitShow(ref, file) {
+  const abs = fs.realpathSync(path.resolve(file));
+  let top;
+  try { top = fs.realpathSync(git(path.dirname(abs), ['rev-parse', '--show-toplevel']).trim()); }
+  catch { throw new UsageError(`${file}: not inside a git repository (--baseline needs git)`); }
+  try { git(top, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]); }
+  catch { throw new UsageError(`unknown git ref "${ref}"`); }
+  try { return git(top, ['show', `${ref}:${path.relative(top, abs).split(path.sep).join('/')}`]); }
+  catch { return null; }
+}
+
+// Same rule and same excerpt (whitespace normalized). A finding without an excerpt uses its message, without numbers.
+const findingKey = f => `${f.rule}\u0000${f.excerpt ? f.excerpt.replace(/\s+/g, ' ').trim() : f.message.replace(/\d+/g, '#')}`;
+
+// Splits the findings into new ones and existing ones. Equal findings are matched one to one.
+function compareBaseline(findings, baselineFindings) {
+  const left = new Map();
+  for (const f of baselineFindings) left.set(findingKey(f), (left.get(findingKey(f)) || 0) + 1);
+  const fresh = [], existing = [];
+  for (const f of findings) {
+    const k = findingKey(f), n = left.get(k) || 0;
+    if (n > 0) { left.set(k, n - 1); existing.push(f); } else fresh.push(f);
+  }
+  return { fresh, existing };
 }
 
 const OP_HEADING = /^(\d+\.\s*)?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|WS|SUBSCRIBE)\s+\//i;
@@ -365,20 +527,32 @@ function checkColumnTables(tables, add) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || !args.files.length) {
-  console.log(`usage: ste-lint.mjs <file.md>... [--kind ${Object.keys(KINDS).join('|')}] [--json] [--quiet]`);
+  console.log(`usage: ste-lint.mjs <file.md>... [--kind ${Object.keys(KINDS).join('|')}] [--delta] [--baseline <git-ref>] [--json] [--quiet]`);
   process.exit(args.help ? 0 : 2);
 }
 if (args.kind && !KINDS[args.kind]) { console.error(`unknown kind "${args.kind}"; one of: ${Object.keys(KINDS).join(', ')}`); process.exit(2); }
+if (args.baseline === undefined || args.baseline === '' || (args.baseline && args.baseline.startsWith('--'))) { console.error('--baseline needs a git ref, for example --baseline HEAD'); process.exit(2); }
 
-let errors = 0, warnings = 0, infos = 0;
-const results = [];
+let errors = 0, warnings = 0, infos = 0, existing = 0;
+const results = [], absent = [];
 for (const f of args.files) {
   let r;
-  try { r = lint(f, args.kind); } catch (e) { console.error(`${f}: ${e.message}`); process.exit(2); }
+  try {
+    r = lint(f, args.kind, args.delta);
+    if (args.baseline) {
+      const old = gitShow(args.baseline, f);
+      if (old === null) absent.push(f);
+      const split = compareBaseline(r.findings, old === null ? [] : lint(f, args.kind, args.delta, old).findings);
+      r.findings = split.fresh;
+      r.existing = split.existing.filter(x => x.severity !== 'info').length;
+      existing += r.existing;
+    }
+  } catch (e) { console.error(`${f}: ${e.message}`); process.exit(2); }
   results.push(r);
   for (const x of r.findings) { if (x.severity === 'error') errors++; else if (x.severity === 'warning') warnings++; else infos++; }
 }
-if (args.json) console.log(JSON.stringify({ errors, warnings, infos, results }, null, 2));
+const baselineLine = args.baseline && `baseline ${args.baseline}: ${errors} new errors, ${warnings} new warnings (${existing} existing)${absent.length ? `; absent at ${args.baseline}, all new: ${absent.join(', ')}` : ''}`;
+if (args.json) console.log(JSON.stringify({ errors, warnings, infos, ...(args.baseline && { baseline: { ref: args.baseline, newErrors: errors, newWarnings: warnings, existing, absent } }), results }, null, 2));
 else {
   for (const r of results) for (const x of r.findings) {
     if (args.quiet && x.severity === 'info') continue;
@@ -386,5 +560,6 @@ else {
   }
   const words = results.reduce((a, r) => a + r.words, 0);
   console.log(`ste-lint: ${errors} errors, ${warnings} warnings, ${infos} info (${words} words, ${results.length} file${results.length > 1 ? 's' : ''})`);
+  if (baselineLine) console.log(baselineLine);
 }
-process.exit(errors ? 1 : 0);
+process.exitCode = errors ? 1 : 0; // not process.exit(): it can cut off long piped output

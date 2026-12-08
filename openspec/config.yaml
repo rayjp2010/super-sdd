@@ -1,7 +1,18 @@
 schema: super-sdd
 
 # Workflow rules belong to the schema. Keep only this project's facts in `context`.
-operations:
-  archive:
-    guidance:
-      - "For a super-sdd change, run the openspec-sync-designs skill before syncing specs or moving the change. If it reports a failure, stop the archive."
+lifecycle:
+  actions:
+    super-sdd-verify:
+      title: Write super-sdd verification evidence
+      instructions: For a super-sdd change, write fresh verify.md following openspec instructions verify for this change before suggesting archive. Its Decision line gates design sync and archive.
+    super-sdd-sync-designs:
+      title: Sync super-sdd design deltas
+      instructions: For a super-sdd change, run the openspec-sync-designs skill before syncing specs or moving the change. If it reports a failure, stop the archive.
+  triggers:
+    - on: change.apply.completed
+      action: super-sdd-verify
+      mode: auto
+    - on: change.archive.before
+      action: super-sdd-sync-designs
+      mode: auto
