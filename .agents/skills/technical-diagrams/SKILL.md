@@ -27,8 +27,21 @@ a version manager (mise, asdf, nvm), run `node` through it, for example `mise ex
 | Sequence, ER, state | Mermaid, inline. Split a big one by phase instead of switching tools. |
 | Architecture, deployment, topology, component or dependency map | draw.io |
 | Any flowchart or process flow, of any size, including API processing flows | draw.io |
+| Which input or event triggers which action (CI/CD triggers, event → handler) | draw.io, as a trigger matrix (`layout.md`) |
+| Directory or key-prefix tree (S3 key layout, folder structure) | Neither. A fenced `text` tree, see below |
 | An existing Mermaid flowchart | draw.io, when the diagram is touched |
 | An existing Mermaid sequence, ER or state diagram the user calls messy | A better Mermaid, split by phase |
+
+A directory or prefix tree is a list, not a diagram. Write it as a fenced `text` block, with a
+one-phrase comment per level where it helps:
+
+````markdown
+```text
+s3://<bucket>/
+├── raw/<date>/        input files as delivered
+└── curated/<date>/    validated output
+```
+````
 
 ## 2. Mermaid
 
@@ -40,15 +53,23 @@ Mermaid for light and dark themselves.
 
 Read [references/layout.md](references/layout.md) and [references/spec.md](references/spec.md)
 before writing anything, and look at the example closest to your diagram
-(`assets/example-architecture.json` or `assets/example-flowchart.json`).
+(`assets/example-architecture.json`, `assets/example-flowchart.json` or
+`assets/example-trigger-matrix.json`).
 
-Two rules hold for every draw.io diagram, because readers notice when they break:
+These rules hold for every draw.io diagram, because readers notice when they break:
 
 - **Fixed reading direction.** Architecture and dependency maps read left→right, starting from
   the actor on the far left. Flowcharts read top→bottom. Never flip or rotate the direction to
-  solve a layout or width problem; `layout.md` lists what to do instead.
+  solve a layout or width problem; `layout.md` lists what to do instead. The exception is an
+  explicit direction from the user about the layout ("restructure it horizontally", "actions on
+  top"). It overrides this default; follow it and keep that direction in later edits.
 - **One size per shape class.** Every box matches the biggest box. The builder enforces this,
   so do not override `w`/`h`.
+- **Label what things do.** Name an action by what it does ("Build image", "Deploy to dev"), not
+  by the file, script or job that implements it (`build.yml`).
+- **About 1000px wide when embedded in markdown.** Viewers fit the image to the text column
+  (about 980px), so a wider one shrinks its text. The `small-text` warning reports it, for example
+  "1165px wide … 10px text shows at ~8.4px". Plan the width before placing (`layout.md`).
 
 1. **Inventory the facts.** List every node, edge (with its label) and boundary from the source:
    the document's prose, the Mermaid being replaced, or the code. Keep this list in your working

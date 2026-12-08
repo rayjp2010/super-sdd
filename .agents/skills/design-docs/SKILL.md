@@ -1,6 +1,6 @@
 ---
 name: design-docs
-description: "Write, merge, restructure or review prose that explains how a system works — design documents in the project's design folder (for example openspec/designs/ or a change's designs/), and any architecture, API, data-model, workflow, integration, configuration, security, observability, runbook, ADR or glossary doc. Typical asks: document a new endpoint; write up a job's states and what on-call does when it is stuck; merge an integration that several docs describe differently; restructure a huge doc without losing facts; make a change's design text follow the templates before sync or archive; check long sentences, stacked negations or Simplified Technical English (STE). Gives a template per doc kind, a doc-set folder layout, STE writing rules and a lint script. Not for READMEs, user manuals, translations, implementation plans, WHEN/THEN spec scenarios, code changes or diagram-only edits."
+description: "Use BEFORE any edit under openspec/designs/ or a change's designs/ folder (durable design docs and design deltas), and when you write, merge, split, restructure or review prose that explains how a system works: architecture, API, data-model, workflow, job, integration, configuration, security, observability, runbook, ADR or glossary docs, in English or Japanese. Typical asks: document a new endpoint; write up a job's states and what on-call does when it is stuck; merge an integration that several docs describe differently; split an oversized doc without losing facts; make a change's design text follow the templates before sync or archive; check long sentences or Simplified Technical English (STE). Gives a template per doc kind, a doc-set layout, STE rules, a Japanese (CJK) profile and a lint script (--delta for change designs, --baseline for existing docs). Not for READMEs, user manuals, translations, implementation plans, WHEN/THEN spec scenarios, code changes or diagram-only edits."
 ---
 
 # Design docs
@@ -19,7 +19,7 @@ example and its rewrite. This skill prevents them with three tools: a **template
 kind, **writing rules** based on ASD-STE100, and a **lint script**. Diagrams follow the
 `technical-diagrams` skill.
 
-`<skill-dir>` below is the directory that holds this SKILL.md. Run the lint with Node 18+:
+`<skill-dir>` below is the directory that holds this SKILL.md. Run the lint with Node 20+:
 `node <skill-dir>/scripts/ste-lint.mjs <file.md> --kind <kind>`. If the project pins Node with
 a version manager, use its `node` binary.
 
@@ -65,7 +65,37 @@ Copies drift apart, and then the reader cannot know which copy is correct.
    a change proposes its design as a delta and a sync step merges it. The templates apply to
    the durable content inside such a delta, too.
 
-## 3. Collect the facts before you write
+## 3. Edit an existing document or a change's design delta
+
+Use this path when the document exists, also when it is old and does not follow the templates, and
+when you edit a change's design document. Do not start with the edit and check it afterward.
+
+1. Load this skill **before** the first edit. If the edit touches a diagram, load
+   `technical-diagrams` too.
+2. Edit in place. Keep the file, its section order and its layout. Do not rewrite or reformat
+   the whole document as a side effect.
+3. Find the owner of each fact (section 2). Change only that text.
+4. Write the new text with the template's section names and the writing rules.
+5. When you touch a legacy section, bring that section up to the rules, and only that section:
+   - Add a `No.` column to each table in it.
+   - Replace a Mermaid flowchart in it with a draw.io `.drawio.svg` (`technical-diagrams` skill).
+   - Remove history words, vague pointers and template leftovers from the text you touch.
+   Leave every other legacy section as it is. List the legacy findings that remain in the report.
+6. Lint, then compare with the state before your edit:
+   - Change design document: `--delta --kind <kind of the target>` (section 8).
+   - Durable document: `--baseline HEAD --kind <kind>`. Without a commit of your own, `HEAD` is the
+     state before your edit.
+   - Fix every new error. A new warning needs a fix or a reason.
+7. Report the counts versus the baseline (section 9).
+
+A super-sdd change holds its design as a delta. Under `## Durable Design: <target>`, each
+`### ADDED`, `### MODIFIED` or `### REMOVED` entry starts with `#### Section: <exact heading text>`.
+An ADDED entry has a `Placement: <## or ###> after "<heading>"` line, and body headings start at
+`#####`. `### REPLACED` holds the whole document in a ````markdown fence. The template is
+`openspec/schemas/super-sdd/templates/design.md`. The `## CONTEXT` section and the routing lines
+are not durable content: the lint skips them.
+
+## 4. Collect the facts before you write
 
 List the facts in your working notes, not in the document. Take them from the code, the specs,
 the change, or the existing document. For each fact, record:
@@ -79,7 +109,7 @@ When you restructure an existing document, this list is also the proof that you 
 At the end, check every fact on the list against the new text. Report facts you removed on
 purpose (history, dead code), so a reviewer can disagree.
 
-## 4. Fill the template
+## 5. Fill the template
 
 Copy the template, then fill it section by section.
 
@@ -95,7 +125,9 @@ Copy the template, then fill it section by section.
   - `## Limits and open questions`: accepted limits, known gaps, unused columns or code, and
     open questions. Write one line each, with its status.
 - Keep a document under about 2,500 words (about 12 minutes of reading). Above 4,000 words,
-  split it by topic and update the index.
+  split it by topic and update the index. For Japanese text, count 1 word for each 2.5
+  characters: about 6,000 characters and about 10,000 characters. The recipe for a split is in
+  [references/doc-set.md](references/doc-set.md#split-an-oversized-document).
 - **Every table starts with a `No.` column**, numbered 1, 2, 3 in each table. Readers count
   rows and refer to a row by its number. One row describes one item.
 
@@ -135,7 +167,7 @@ Each `### <table>` section has three parts, in this order:
 3. The table's own indexes and constraints. Do not collect them in a separate section: a
    reader who looks at a table must see all of its keys there.
 
-## 5. Draw the diagrams
+## 6. Draw the diagrams
 
 Read the `technical-diagrams` skill before you draw. It decides Mermaid or draw.io, and it has
 the render-and-lint script for draw.io. Rules that come from the reader's side:
@@ -158,11 +190,15 @@ the render-and-lint script for draw.io. Rules that come from the reader's side:
   pinned") in a column to the left. Leave a full row between two decisions so the "Yes" label
   has room.
 
-## 6. Write in Simplified Technical English
+## 7. Write in Simplified Technical English
 
 Read [references/writing-rules.md](references/writing-rules.md) before you write prose. These
 are the rules with the largest effect:
 
+- **Japanese or other CJK text:** the rules below hold, with the profile in section J of the
+  writing rules. H2 headings keep the English template names. Write one sentence per `。`, at most
+  60 characters (the lint errors above 80). Do not write 上記, 同様 or history words (かつて, 以前,
+  従来).
 - Descriptive sentences have at most 25 words. Procedure steps have at most 20 words.
 - A paragraph has at most 6 sentences and one topic. Its first sentence states the topic.
 - Use active voice and simple present tense. Name the actor: "The worker retries the job".
@@ -175,11 +211,30 @@ are the rules with the largest effect:
   file paths or private functions in the body. If a reader needs them, list them in a final
   `## Code map` section, so a rename touches one place.
 
-## 7. Lint, then read it as a new reader
+## 8. Lint, then read it as a new reader
 
 ```bash
 node <skill-dir>/scripts/ste-lint.mjs <doc.md> --kind <kind>
+node <skill-dir>/scripts/ste-lint.mjs <change>/designs/<doc>.md --delta --kind <kind>
+node <skill-dir>/scripts/ste-lint.mjs <doc.md> --kind <kind> --baseline HEAD
 ```
+
+- `--delta`: for a change's design document. The lint checks only the text under each
+  `## Durable Design: <target>`. It skips the `## CONTEXT` section, the routing lines
+  (`### ADDED|MODIFIED|REMOVED|REPLACED`, `#### Section: ...`, `Placement: ...`, and `Reason: ...`
+  under REMOVED), and the structure, diagram and document-length rules for the entries. It lints
+  the inner document of a REPLACED fence with all the rules, and `--kind` applies to that document.
+- `--baseline <git-ref>`: the lint also reads the file at that ref and reports only the findings
+  that are new. A finding is the same when its rule and its text match, wherever it is in the file.
+  A file that does not exist at the ref is all new. The last line reads
+  `baseline <ref>: N new errors, M new warnings (K existing)`. The exit code is 1 only for new
+  errors. The flags work together.
+- `<!-- ste-lint-disable-next-line <rule> -->` switches the named rule off for the next line.
+  Give several rules with commas. Use it for a contract name that looks like code, for example the
+  `run()` method that a base class defines. It is not a template comment. A comment with no rule
+  is still a `placeholder` error.
+
+Read the result like this:
 
 - Exit 1 means errors: sentence, paragraph or cell length, missing required sections or
   diagrams, a table without `No.`, a Mermaid flowchart, an API list row missing from the
@@ -188,18 +243,21 @@ node <skill-dir>/scripts/ste-lint.mjs <doc.md> --kind <kind>
 - Fix each warning, or keep it on purpose. Warnings are candidates, for example a negation
   that is the rule itself ("Do not log the token.").
 - `info` findings are passive voice without an actor. Name the actor where it is known.
-- Run it on every document you touched. Report the final summary line.
+- Run it on every document you touched. Report the final summary line, and the baseline line
+  when you used `--baseline`.
 
 The lint measures form only. Then read the document once as a new team member, with the
 checklist at the end of [references/writing-rules.md](references/writing-rules.md). The main
 test: can that reader find the answer to the document's main question in two minutes?
 
-## 8. Report
+## 9. Report
 
 Tell the user:
 
 - the documents you created or changed, and their kinds
 - the final lint line for each document, and the warnings you kept, with reasons
+- for an edit of an existing document or a delta: the `baseline` line (new errors, new warnings,
+  existing) and the legacy findings you left in sections you did not touch
 - the diagrams you added (and the `technical-diagrams` lint result for draw.io files)
 - for a restructure: the facts you removed on purpose, and where moved facts now live
 - open questions you found while you collected facts

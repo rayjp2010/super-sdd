@@ -1,6 +1,7 @@
 # Verification
 
 Date: <YYYY-MM-DD>
+Base branch: <branch this change merges into>
 Implementation range: <BASE>..<HEAD>
 
 ## Structural Validation
@@ -8,17 +9,14 @@ Implementation range: <BASE>..<HEAD>
 | Command | Result | Evidence |
 |---|---|---|
 | openspec validate <change-id> --type change --strict --json | <pass/fail> | <fresh output summary> |
-| openspec schema validate super-sdd --verbose | <pass/fail/n/a> | <evidence or reason> |
 
-## Design Coverage
+<!-- Add an openspec schema validate super-sdd --verbose row only when the change edits openspec/schemas/. -->
 
-- Expected documents: <proposal inventory>
-- Actual documents: <CLI-reported files>
-- Content, links, and target ownership: <check result; list any mismatches>
+Design coverage: <pass, N documents and M targets; or fail, then one line per mismatch>
 
 ## Task Completion
 
-<Completed/total; non-blocking rationale and follow-up for each open or deferred task.>
+<Completed/total, and the Follow-ups from tasks.md.>
 
 ## Validation Evidence
 
@@ -35,5 +33,7 @@ Implementation range: <BASE>..<HEAD>
 ## Deviations, Risks, And Lessons
 
 <Brief findings and follow-ups, including blocking status; or None with rationale.>
+
+Warnings: <None, or each item someone must act on after merge: sign-off, real-environment check, owned decision>
 
 Decision: <PASS / PASS WITH WARNINGS / FAIL>

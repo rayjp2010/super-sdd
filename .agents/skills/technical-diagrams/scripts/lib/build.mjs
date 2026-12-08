@@ -19,6 +19,7 @@ export const ROLES = {
   step: { cls: "box", style: "rounded=1;arcSize=12;" + pair("#F0F9FF,#082F49", "#0284C7,#38BDF8") },
   decision: { cls: "rhombus", style: "rhombus;" + pair("#FFFBEB,#3A2A06", "#D97706,#FBBF24") },
   failure: { cls: "box", style: "rounded=1;arcSize=12;" + pair("#FFF1F2,#4C0519", "#E11D48,#FB7185") },
+  marker: { cls: "marker", style: "ellipse;aspect=fixed;" + pair("#0284C7,#38BDF8", "#0284C7,#38BDF8") },
   note: {
     cls: "note",
     style: "text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=10;fontColor=light-dark(#475569,#94A3B8);",
@@ -26,8 +27,8 @@ export const ROLES = {
 };
 
 // Minimum size per shape class; the builder grows a whole class to fit its longest label.
-const MIN = { box: [140, 48], pill: [120, 40], cylinder: [140, 60], rhombus: [120, 80], note: [120, 30] };
-const MAX_W = { box: 240, pill: 260, cylinder: 220, rhombus: 220, note: 400 };
+const MIN = { box: [140, 48], pill: [120, 40], cylinder: [140, 60], rhombus: [120, 80], note: [120, 30], marker: [16, 16] };
+const MAX_W = { box: 240, pill: 260, cylinder: 220, rhombus: 220, note: 400, marker: 16 };
 
 const GROUP = {
   boundary:
@@ -59,6 +60,7 @@ function lines(node) {
 }
 
 function htmlValue(node) {
+  if (node.role === "marker") return "";
   const title = String(node.label ?? node.id).split("\n").map(esc).join("<br>");
   if (!node.sub) return title;
   const sub = String(node.sub).split("\n").map(esc).join("<br>");
@@ -67,6 +69,7 @@ function htmlValue(node) {
 
 /** The size one node's label needs in its class. */
 function needed(node, cls) {
+  if (cls === "marker") return MIN.marker;
   const ls = lines(node);
   const textW = Math.max(...ls.map((l) => textWidth(l.t, l.fs, l.bold)));
   const textH = ls.reduce((h, l) => h + l.fs * 1.2, 0);

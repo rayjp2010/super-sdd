@@ -434,6 +434,9 @@ export function lint(svgText, cells) {
   // One size per shape class: uneven boxes read as emphasis nobody meant.
   const classOf = (c) => {
     if (c.style.text === true || c.style.shape === "text") return null;
+    // Ellipses and tiny unlabeled shapes are markers or dots, not boxes; they would skew the box median.
+    if (c.style.ellipse !== undefined || c.style.shape === "ellipse") return null;
+    if (!c.value && c.geo.w <= 24 && c.geo.h <= 24) return null;
     if (c.style.rhombus || c.style.shape === "rhombus") return "rhombus";
     if (c.style.shape === "cylinder3" || c.style.shape === "cylinder") return "cylinder";
     if (c.style.rounded === "1" && Number(c.style.arcSize ?? 0) >= 40) return "pill";

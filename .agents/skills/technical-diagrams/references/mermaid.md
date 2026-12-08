@@ -96,8 +96,35 @@ stateDiagram-v2
 
 - States are the values the code stores. Transition labels are `event` or `event / guard`.
 - Use one `[*]` start. A terminal state points at `[*]`.
+- A wide state machine (a long chain of states) grows sideways. Put `direction LR` on the line
+  after `stateDiagram-v2` to lay it out left to right. Do the same inside a composite state when
+  only that part is wide.
 - A composite state (`state processing { ... }`) holds sub-states only when the parent state has
   real sub-states in the code.
+
+## gantt
+
+- Put `todayMarker off` under `dateFormat`. Without it, the red line for "today" moves with the
+  reader's date and means nothing in a design document.
+- Use absolute dates, or `after <id>` for dependencies. No colours.
+
+## Previewing a block
+
+Render a block before you commit it, to catch syntax errors and a layout that is too wide:
+
+```bash
+mkdir -p .mermaid-preview
+# write the block, without the ``` fences, to .mermaid-preview/<name>.mmd
+npx -y @mermaid-js/mermaid-cli -i .mermaid-preview/<name>.mmd -o .mermaid-preview/<name>.png
+```
+
+Then open the PNG with your file-reading tool.
+
+- Write the output under the project, as above, not in `/tmp`. On macOS `/tmp` and `/private/tmp`
+  are different paths, and a tool that resolves one can lose files written to the other.
+- A parse error is printed with the line number; fix it and run again.
+- The first run downloads a headless browser, so it needs network access once.
+- Delete `.mermaid-preview/` before you finish, or keep it out of git.
 
 ## Flowcharts
 

@@ -33,7 +33,8 @@ Placement rules, in order of importance:
 1. **Main path in reading order, on one line.** Architecture, topology and dependency maps read
    left→right, with the actor (browser, user, client) in the far-left column on the first
    node's row. Flowcharts read top→bottom. Readers expect that direction, so never flip or rotate
-   it to fix a layout problem; fix the placement instead. Consecutive main-path nodes share a
+   it to fix a layout problem; fix the placement instead. An explicit direction from the user
+   ("horizontal", "actions on top") overrides this default. Consecutive main-path nodes share a
    centre line, so their edge is straight. An edge coming into a group enters through the group's
    side, never through its title band, so put the first node inside a group on the same row as its
    caller outside.
@@ -73,7 +74,9 @@ The spec takes centres (`cx`, `cy`), so a row is one `cy` and a column is one `c
   members and any node outside it.
 - Use multiples of 10.
 - **Width budget: about 1000px, at most about 1100px.** Markdown viewers fit the image to their
-  text column (about 980px on GitHub), so a 1400px diagram shrinks 12px text to 8px. Estimate
+  text column (about 980px on GitHub), so a 1400px diagram shrinks 12px text to 8px. The lint
+  reports it as `small-text`: "1165px wide: GitHub shrinks it to 980px, so 10px text shows at
+  ~8.4px". It fires above about 1090px, where 10px text drops under 9px. Estimate
   before placing: sum of column widths + gaps + 40px per group + 32px border. If it is over, in this order:
   1. Stack a tier into two rows instead of one long row.
   2. Shorten subtitles; the class width follows the longest label.
@@ -97,6 +100,20 @@ project, external) as groups, and leave protocol details to edge labels.
 - Steps are verb phrases of six words or fewer.
 - When who-does-what matters, use one boundary group per actor as a lane: stacked rows for a
   left→right flow, side-by-side columns for a top→bottom flow.
+
+**Trigger matrix.** Which input or event triggers which action (CI/CD triggers, event → handler).
+Use it instead of a flowchart when several triggers run overlapping subsets of the same actions.
+- Actions are a row of `step` boxes along the top, in run order, with shared actions first (test,
+  then build, then the rest). Label each by what it does ("Build image"), never by a file name
+  (`build.yml`).
+- Each trigger is an `actor` on its own row, in the left column, rows evenly spaced.
+- Under every action a trigger runs, put an unlabeled `marker` dot at the action's `cx` and the
+  trigger's `cy`. Leave the cell empty when the trigger skips the action.
+- Edges run left→right along the row: trigger → first marker → next marker …. A skipped action
+  is just a longer straight edge.
+- The row of dots then reads as a column check: look down from an action to see which triggers
+  run it. Put a short condition (`main only`) in an edge label or the prose, not in the dot.
+- Example: `assets/example-trigger-matrix.json`.
 
 **Dependency / module graph.**
 - Order the layers by dependency direction: dependents on the left, dependencies on the right

@@ -36,9 +36,16 @@ printf 'schema: spec-driven\n\n# context: |\n#   example\n' > openspec/config.ya
 "$CLI" install --force >/dev/null
 grep -q '^schema: super-sdd$' openspec/config.yaml
 
+# So is a config.yaml an earlier revision wrote, legacy archive guidance and all.
+LEGACY='For a super-sdd change, run the openspec-sync-designs skill before syncing specs or moving the change. If it reports a failure, stop the archive.'
+printf 'schema: super-sdd\n\n# old note\noperations:\n  archive:\n    guidance:\n      - "%s"\n' "$LEGACY" > openspec/config.yaml
+"$CLI" install --force >/dev/null
+diff -q "$ROOT/openspec/config.yaml" openspec/config.yaml >/dev/null \
+  || { printf 'FAIL: did not replace a revision-15 config.yaml\n' >&2; exit 1; }
+
 # A config.yaml carrying real project settings gets the super-sdd settings merged in under
 # --force, keeping everything else. Each case is: input, then the exact expected output.
-ENTRY="$(sed -n 's/^[[:space:]]*- //p' "$ROOT/openspec/config.yaml")"
+LIFECYCLE="$(sed -n '/^lifecycle:/,$p' "$ROOT/openspec/config.yaml")"
 assert_merge() {
   printf '%s' "$1" > openspec/config.yaml
   "$CLI" install --force >/dev/null
@@ -59,65 +66,93 @@ context: |
 context: |
   keep me
 
+$LIFECYCLE
+" 'a config without lifecycle'
+
+assert_merge "context: |
+  keep me
+
 operations:
   archive:
     guidance:
-      - $ENTRY
-" 'a config without operations'
+      - \"$LEGACY\"
+" "schema: super-sdd
+context: |
+  keep me
 
-assert_merge 'schema: mine
-operations:
-    apply:
-        guidance:
-            - "a1"
-rules:
-  proposal:
-    - r1
-' "schema: super-sdd
+$LIFECYCLE
+" 'a revision-15 merge with project context and no schema line'
+
+assert_merge "schema: mine
 operations:
     apply:
         guidance:
             - \"a1\"
     archive:
         guidance:
-            - $ENTRY
+            - $LEGACY
 rules:
   proposal:
     - r1
-" 'operations without archive, at its own indent'
-
-assert_merge 'schema: mine
+" "schema: super-sdd
 operations:
-  archive:
-    guidance:
-    - "g1"
-    # project note
+    apply:
+        guidance:
+            - \"a1\"
+rules:
+  proposal:
+    - r1
 
-  apply:
-    guidance:
-      - "a1"
-' "schema: super-sdd
+$LIFECYCLE
+" 'legacy guidance beside apply guidance, at its own indent'
+
+assert_merge "schema: mine
 operations:
   archive:
     guidance:
     - \"g1\"
-    - $ENTRY
+    - \"$LEGACY\"
     # project note
 
   apply:
     guidance:
       - \"a1\"
-" 'an existing archive guidance list'
-
-assert_merge 'schema: mine
-operations:
-  archive:
-' "schema: super-sdd
+" "schema: super-sdd
 operations:
   archive:
     guidance:
-      - $ENTRY
-" 'an empty archive'
+    - \"g1\"
+    # project note
+
+  apply:
+    guidance:
+      - \"a1\"
+
+$LIFECYCLE
+" 'legacy guidance beside a project entry'
+
+assert_merge "schema: mine
+
+$LIFECYCLE
+    - on: change.archive.completed
+      action: super-sdd-verify
+      mode: suggest
+" "schema: super-sdd
+
+$LIFECYCLE
+    - on: change.archive.completed
+      action: super-sdd-verify
+      mode: suggest
+" 'a lifecycle block that already has the super-sdd entries'
+
+# A lifecycle block without the super-sdd entries is left for the user to merge.
+printf 'schema: mine\nlifecycle:\n  actions:\n    mine:\n      instructions: x\n  triggers:\n    - on: change.apply.before\n      action: mine\n      mode: auto\n' > openspec/config.yaml
+cp openspec/config.yaml "$WORK/own-lifecycle.yaml"
+out="$("$CLI" install --force 2>&1)"
+printf '%s' "$out" | grep -q 'lacks the super-sdd actions' \
+  || { printf 'FAIL: no hand-merge message for a foreign lifecycle block\n' >&2; exit 1; }
+diff -q "$WORK/own-lifecycle.yaml" openspec/config.yaml >/dev/null \
+  || { printf 'FAIL: edited a lifecycle block it cannot merge\n' >&2; exit 1; }
 
 # OpenSpec itself reads the merged file as intended, when its CLI is available.
 if openspec --version >/dev/null 2>&1; then
@@ -125,20 +160,28 @@ if openspec --version >/dev/null 2>&1; then
   "$CLI" install --force >/dev/null
   mkdir -p openspec/changes/demo && touch openspec/changes/demo/proposal.md
   parsed="$(openspec instructions archive --change demo --json)"
+  applied="$(openspec instructions apply --change demo --json 2>/dev/null || true)"
+  actions="$(openspec lifecycle actions --at change.archive.before --json)"
   rm -rf openspec/changes
   printf '%s' "$parsed" | grep -q '"context": "keep me' \
     || { printf 'FAIL: OpenSpec lost context after merge\n' >&2; exit 1; }
-  printf '%s' "$parsed" | tr -d '\n ' | grep -qF "$(printf '"operationGuidance":["g1",%s]' "$ENTRY" | tr -d ' ')" \
-    || { printf 'FAIL: OpenSpec does not read the merged guidance\n%s\n' "$parsed" >&2; exit 1; }
+  printf '%s' "$parsed" | tr -d '\n ' | grep -qF '"operationGuidance":["g1"]' \
+    || { printf 'FAIL: OpenSpec lost the project guidance\n%s\n' "$parsed" >&2; exit 1; }
+  printf '%s' "$parsed" | grep -q '"id": "super-sdd-sync-designs"' \
+    || { printf 'FAIL: archive does not get the design sync action\n%s\n' "$parsed" >&2; exit 1; }
+  printf '%s' "$actions" | grep -q '"mode": "auto"' \
+    || { printf 'FAIL: design sync action is not auto\n%s\n' "$actions" >&2; exit 1; }
+  printf '%s' "$applied" | grep -q '"id": "super-sdd-verify"' \
+    || { printf 'FAIL: apply does not get the verify action\n%s\n' "$applied" >&2; exit 1; }
 else
   printf 'skip: openspec CLI unavailable, merged config not parsed by OpenSpec\n'
 fi
 
 # A layout the text merge cannot edit safely is left alone, even under --force.
-printf 'schema: mine\noperations: {archive: {guidance: [g1]}}\n' > openspec/config.yaml
+printf 'schema: mine\nlifecycle: {actions: {}}\n' > openspec/config.yaml
 "$CLI" install --force >/dev/null
 grep -q '^schema: mine$' openspec/config.yaml
-grep -q '^operations: {archive: {guidance: \[g1\]}}$' openspec/config.yaml
+grep -q '^lifecycle: {actions: {}}$' openspec/config.yaml
 
 # Without --force, an edited config.yaml is left alone.
 mkdir -p "$WORK/edited/openspec"
